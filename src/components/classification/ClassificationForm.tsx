@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent, type Ref } from "react";
 import { cn } from "../../lib/utils";
 import { LSB_OPTIONS_LEGACY, LSB_OPTIONS_CHECKBOX, MORPHOLOGY_OPTIONS } from "./constants";
 import type { GalaxyData } from "./types";
+import { SHORTCUT_LABELS } from "./shortcutKeys";
 
 interface ClassificationFormProps {
   lsbClass: number | null;
@@ -25,6 +26,8 @@ interface ClassificationFormProps {
   onVisibleNucleusChange: (value: boolean) => void;
   onFailedFittingChange: (value: boolean) => void;
   onCommentsChange: (value: string) => void;
+  commentsInputRef?: Ref<HTMLTextAreaElement>;
+  onCommentsKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 export function ClassificationForm({
@@ -49,6 +52,8 @@ export function ClassificationForm({
   onVisibleNucleusChange,
   onFailedFittingChange,
   onCommentsChange,
+  commentsInputRef,
+  onCommentsKeyDown,
 }: ClassificationFormProps) {
   const LSB_OPTIONS = failedFittingMode === "legacy" ? LSB_OPTIONS_LEGACY : LSB_OPTIONS_CHECKBOX;
   const [commentExpanded, setCommentExpanded] = useState(false);
@@ -212,9 +217,12 @@ export function ClassificationForm({
             }}
           >
             <textarea
+              ref={commentsInputRef}
               value={comments}
               onChange={(e) => onCommentsChange(e.target.value)}
-              placeholder="Add comments (optional)..."
+              onKeyDown={onCommentsKeyDown}
+              placeholder={`Add comments (optional)... ${SHORTCUT_LABELS.submitAnywhere} submits, ${SHORTCUT_LABELS.focusQuickInput} returns to code`}
+              aria-label="Classification comments"
               disabled={formLocked}
               className={cn(
                 "w-full pr-16 pl-3 py-1.5 border-0 bg-transparent rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent dark:bg-transparent dark:text-white resize-none leading-tight min-h-[2.25rem]",

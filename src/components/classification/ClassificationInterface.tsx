@@ -13,6 +13,7 @@ import type { PaperMetadataEntry } from "../../lib/paperDisplay";
 // Components
 import { ProgressBar } from "./ProgressBar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
+import { isFocusCommentsShortcut, isFocusQuickInputShortcut, isSubmitAnywhereShortcut } from "./shortcutKeys";
 import { GalaxyImages } from "./GalaxyImages";
 import { GalaxyAssignmentDetails } from "./GalaxyAssignmentDetails";
 import { GalaxyInfo } from "./GalaxyInfo";
@@ -132,6 +133,7 @@ export function ClassificationInterface() {
   // Mobile-specific state
   const [mobileSliderIndex, setMobileSliderIndex] = useState(0);
   const [showCommentsModal, setShowCommentsModal] = useState(false);
+  const commentsInputRef = useRef<HTMLTextAreaElement>(null);
   const [showImageUrlsModal, setShowImageUrlsModal] = useState(false);
   const [contrastGroupReloadToken, setContrastGroupReloadToken] = useState(0);
   const [isPurgingContrastGroupCache, setIsPurgingContrastGroupCache] = useState(false);
@@ -665,10 +667,73 @@ export function ClassificationInterface() {
     toast.success(`Requested fresh copies of ${currentContrastGroupUrls.length} visible image${currentContrastGroupUrls.length === 1 ? "" : "s"}`);
   }, [currentContrastGroupUrls.length, isOnline]);
 
+  // Move focus to the comment field (desktop) or open the comments modal (mobile)
+  const focusCommentsField = useCallback(() => {
+    if (isMobile) {
+      setShowCommentsModal(true);
+      return;
+    }
+    const textarea = commentsInputRef.current;
+    if (!textarea || textarea.disabled) return;
+    textarea.focus();
+    const end = textarea.value.length;
+    textarea.setSelectionRange(end, end);
+  }, [isMobile]);
+
+  // Move focus back to the quick input ("type code") field
+  const focusQuickInput = useCallback(() => {
+    const input = formState.quickInputRef.current;
+    if (!input || input.disabled) return;
+    input.focus();
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  }, [formState.quickInputRef]);
+
+  // Ctrl/Cmd+Enter submit, usable from the comment field and anywhere else on the page
+  const submitFromShortcut = useCallback(() => {
+    if (interactionLocked) return;
+    if (!formState.canSubmit) {
+      toast.error("Select an LSB class and morphology before submitting");
+      return;
+    }
+    void handleSubmit();
+  }, [interactionLocked, formState.canSubmit, handleSubmit]);
+
+  // Comment textarea key handler: all single-key shortcuts stay disabled while typing,
+  // only Ctrl/Cmd+Enter (submit) and Esc (back to quick input) are handled here.
+  const handleCommentsKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (isSubmitAnywhereShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      submitFromShortcut();
+      return;
+    }
+    if (isFocusQuickInputShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusQuickInput();
+    }
+  };
+
   // Quick input key handler
   const handleQuickInputKeyDown = (e: React.KeyboardEvent) => {
+    if (isSubmitAnywhereShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      submitFromShortcut();
+      return;
+    }
+
     // Let browser/system shortcuts that use Ctrl/Meta/Alt pass through untouched
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (isFocusCommentsShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusCommentsField();
+      return;
+    }
 
     if (e.shiftKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
@@ -766,6 +831,28 @@ export function ClassificationInterface() {
         return;
       }
 
+      if (isSubmitAnywhereShortcut(e)) {
+        e.preventDefault();
+        submitFromShortcut();
+        return;
+      }
+
+      if (isFocusCommentsShortcut(e)) {
+        e.preventDefault();
+        focusCommentsField();
+        return;
+      }
+
+      if (isFocusQuickInputShortcut(e)) {
+        // Esc first closes the shortcuts help dialog if it is open
+        if (showKeyboardHelp) {
+          setShowKeyboardHelp(false);
+          return;
+        }
+        focusQuickInput();
+        return;
+      }
+
       if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         switch (e.key.toLowerCase()) {
           case 'p':
@@ -822,7 +909,7 @@ export function ClassificationInterface() {
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [handlePrevious, handleNext, handleSkip, currentContrastGroup, isOnline, showCommentsModal, showReportIssueModal, showImageUrlsModal]);
+  }, [handlePrevious, handleNext, handleSkip, currentContrastGroup, isOnline, showCommentsModal, showReportIssueModal, showImageUrlsModal, showKeyboardHelp, submitFromShortcut, focusCommentsField, focusQuickInput]);
 
   // Helper for ellipse overlay
   const shouldShowEllipseFunc = (showEllipse: boolean | undefined) =>
@@ -1417,6 +1504,8 @@ export function ClassificationInterface() {
           onVisibleNucleusChange={formState.setVisibleNucleus}
           onFailedFittingChange={formState.setFailedFitting}
           onCommentsChange={formState.setComments}
+          commentsInputRef={commentsInputRef}
+          onCommentsKeyDown={handleCommentsKeyDown}
         />
         <ActionButtons
           canSubmit={formState.canSubmit}

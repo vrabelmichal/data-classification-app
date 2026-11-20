@@ -1,4 +1,5 @@
 import { HelpFeatureFlags } from "../types";
+import { SHORTCUT_LABELS } from "../../classification/shortcutKeys";
 
 type KeyboardShortcutsSectionProps = {
   settings: HelpFeatureFlags;
@@ -39,6 +40,18 @@ export function KeyboardShortcutsSection({ settings }: KeyboardShortcutsSectionP
             <div className="flex justify-between">
               <span className="text-gray-600 dark:text-gray-300">Submit</span>
               <kbd className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-xs">Enter</kbd>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-600 dark:text-gray-300">Submit (also while typing a comment)</span>
+              <kbd className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-xs">{SHORTCUT_LABELS.submitAnywhere}</kbd>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-600 dark:text-gray-300">Focus comment field</span>
+              <kbd className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-xs">{SHORTCUT_LABELS.focusComments}</kbd>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-600 dark:text-gray-300">Return to type-code field</span>
+              <kbd className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-xs">{SHORTCUT_LABELS.focusQuickInput}</kbd>
             </div>
             <div className="flex justify-between">
               <span className="text-gray-600 dark:text-gray-300">Skip</span>

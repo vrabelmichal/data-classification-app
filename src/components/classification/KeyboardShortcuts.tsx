@@ -1,3 +1,5 @@
+import { SHORTCUT_LABELS } from "./shortcutKeys";
+
 interface KeyboardShortcutsProps {
   isOpen: boolean;
   onClose: () => void;
@@ -73,6 +75,14 @@ export function KeyboardShortcuts({
     {
       category: "Quick Input",
       items: quickInputItems,
+    },
+    {
+      category: "Comments",
+      items: [
+        { key: SHORTCUT_LABELS.focusComments, description: "Focus the comment field" },
+        { key: SHORTCUT_LABELS.focusQuickInput, description: "Return focus to the type-code field" },
+        { key: `${SHORTCUT_LABELS.submitAnywhere} (⌘+Enter on Mac)`, description: "Submit classification (works while typing a comment)" },
+      ],
     },
     {
       category: "Help",
@@ -175,7 +185,7 @@ export function KeyboardShortcuts({
                 )}
               </ul>
               <p className="text-sm text-gray-600 dark:text-gray-300 mt-2">
-                <strong>Navigation:</strong> Shift+P/N work anywhere in the interface. <strong>Quick input:</strong> Only allowed characters can be typed - others are filtered out.
+                <strong>Navigation:</strong> Shift+P/N work anywhere in the interface. <strong>Quick input:</strong> Only allowed characters can be typed - others are filtered out. <strong>Comments:</strong> While typing a comment, all other shortcuts are disabled except {SHORTCUT_LABELS.submitAnywhere} and {SHORTCUT_LABELS.focusQuickInput}.
               </p>
             </div>
           </div>
