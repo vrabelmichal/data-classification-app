@@ -333,13 +333,24 @@ export function ClassificationInterface() {
 
   // Update current galaxy when galaxy changes
   useEffect(() => {
-    if (routeGalaxyId && galaxyByExternalId) {
-      setCurrentGalaxy(galaxyByExternalId);
-    } else if (!routeGalaxyId && galaxy) {
+    if (routeGalaxyId) {
+      if (galaxyByExternalId) {
+        setCurrentGalaxy(galaxyByExternalId);
+      } else if (galaxyByExternalId === null) {
+        // Route points to a galaxy that does not exist; drop the stale one so
+        // the "Galaxy Not Found" state can render.
+        setCurrentGalaxy(null);
+      }
+    } else if (galaxy) {
       setCurrentGalaxy(galaxy);
       if (galaxy?.id) {
         navigate(`/classify/${galaxy.id}`, { replace: true });
       }
+    } else if (galaxy === null) {
+      // No more galaxies to classify (e.g. after submitting/skipping the last
+      // one). Clear the previously shown galaxy so the "All Done" state renders
+      // instead of the stale last galaxy without images.
+      setCurrentGalaxy(null);
     }
   }, [routeGalaxyId, galaxyByExternalId, galaxy, navigate]);
 
