@@ -65,11 +65,15 @@ On isolated Convex, the fixture contained 61,195 galaxies, 1,376 blacklist entri
 | Reuse enabled, unchanged inputs | 0 | 0 | 2,419,206 |
 | Reuse enabled, one paper changed | 21 | 8,987,839 | 11,738,766 |
 
-These are single executions on a synthetic catalogue with smaller classification aggregates than production. The full suite passed (78 tests), Convex type checking passed, and Vite built. The reuse change was tested locally and has yet to be deployed or enabled on hosted Convex.
+These are single executions on a synthetic catalogue with smaller classification aggregates than production. The full suite passed (78 tests), Convex type checking passed, and Vite built.
+
+The backend from `74e0c40` was deployed to production on 2026-12-02 at 11:48 UTC. Its 124 module hashes matched the verified release bundle, and the previous rollback build matched all 122 prior live modules. The release used the existing production OAuth dependency version. The only index change added an index on the new refresh-state table.
+
+After enabling reuse, two controlled invocations of the scheduled refresh action verified initialization and reuse. Initialization scanned 62 pages across three configured papers. All paper totals and histograms matched the pre-release cache. The second invocation scanned zero pages, preserved all paper snapshots, and advanced the shared snapshot timestamp. The actions used 40,475,050 and 1,956,828 database read bytes respectively. These are measurements of the two production invocations. Monthly savings depend on data changes and cache behavior. Removing the generation environment variable restores the full-scan path.
 
 ### Remaining opportunities
 
-Measure the per-paper refresh under hosted load before enabling reuse in production. The next measured idle workload is assignment coverage. Its refresh scans the entire catalogue, classifications, skips, sequences and blacklist. Its cache has separate data inputs and publication rules.
+The next measured idle workload is assignment coverage. Its refresh scans the entire catalogue, classifications, skips, sequences and blacklist. Its cache has separate data inputs and publication rules.
 
 The proposed 90% target, synthetic fixture matrix, revision gating, migration options and acceptance tests in the original handoff are proposals. Their savings and correctness need candidate measurements. Team-level allowances, storage footprint and actual billing remain unverified. A short log sample can rank the visible functions, while a representative billing period is needed to estimate hosting savings. See [Convex fees and included usage](https://www.convex.dev/pricing), [read limits](https://docs.convex.dev/production/state/limits) and [usage metrics](https://docs.convex.dev/platform-apis/track-usage).
 
