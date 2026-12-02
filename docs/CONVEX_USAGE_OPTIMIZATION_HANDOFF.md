@@ -1,7 +1,77 @@
 # Convex database usage optimization — Codex handoff
 
 Date: 2026-12-02  
-Status: investigation and implementation plan; no runtime changes in this document's PR.
+Status: audited against source and hosted telemetry. Sections 1–9 preserve the original handoff and its proposed work. The audit below takes precedence where the findings differ.
+
+## Verification on 2026-12-02
+
+Convex deployment metadata confirmed the two frontend endpoints as dev and production. Both local environment files carried the same `dev:` setting and a project-scoped key, so deployment selection used the independently verified endpoints. The audit read existing execution logs, current usage, effective refresh settings and table-size metadata. Production and hosted dev received no changes.
+
+| Observed | Dev | Production |
+| --- | ---: | ---: |
+| Galaxies | 11,004 | 61,195 |
+| Classifications | 66 | 84,146 |
+| Sequences | 7 | 34 |
+| Blacklist rows | 1 | 1,376 |
+| Skips | 9 | 116 |
+| Profiles | 7 | 36 |
+| Overview automatic refresh | Enabled, every 5 days | Enabled, every hour |
+| Coverage automatic refresh | Enabled, every 5 days | Enabled, every 4 hours |
+| Last Convex code push (UTC) | 2026-06-05 14:21 | 2026-11-26 20:30 |
+
+The latest 1,000 production completions covered 04:36–10:27 UTC. They recorded 271,343,385 database I/O bytes and zero failed completions. The window shows recent scheduled activity, with no classification submissions observed. Longer-term usage remains unverified. The corresponding dev log sample spanned nearly 13 hours and contained no full refresh of either snapshot. Both samples showed the five-minute checks. Production had five completed overview refreshes and one coverage refresh within its sample. Those windows differ in duration, code, refresh settings and data size. The deployment dates do not establish an exact Git SHA. Convex Insights returned no rows for the roughly three-day lookback on either deployment.
+
+| Original finding | Audit result |
+| --- | --- |
+| Periodic refreshes recompute unchanged data | Confirmed time and enablement checks with no dependency check in both source paths. Both are enabled in production. The 60-minute coverage default and the monthly example do not describe the effective production cadence. |
+| Coverage scans the large tables | Confirmed. One production run read 61,195 galaxies, 84,146 classifications, 116 skips, 1,376 blacklist rows and sequence data. The coverage functions together accounted for ~60 MB of database I/O in the sample. The live path also computes and saves the snapshot. |
+| Overview mixes workloads and rolling windows | Confirmed. The per-paper query pages through **galaxies** using `by_misc_paper` and summarizes their classification counters. Its 310 completions used 184.0 MB, or 67.8% of sample I/O, making it the first target for larger savings. Recency uses moving 24-hour and 7-day windows and publishes bucket boundaries. The frontend displays section timestamps, including per-paper scope timestamps. |
+| Cached coverage may still read all sequences | Confirmed in both modes. The dashboard requests the directory on mount. The action paginates sequences, loads accounts and profiles, and discards the sequence arrays after receiving them. The recent sample contained no directory request. Cached and compute paths also differ in how they break equal creation-time ties, which matters when changing membership lookup. |
+| User stats are dirty-driven | Partly. Dirty lookups use an index. Any remaining cron capacity pages through profiles and checks their snapshots. The cursor wraps on completion, so the backfill work recurs during idle periods. It read ~175 KB in five production ticks in this sample. The rolling `thisWeek` field uses a cutoff at recomputation time and can age while the snapshot is clean. |
+| Navigation performs full-history reads | Confirmed for the next-galaxy query and its mutation, which the UI calls after classification and skipping. The current-ID navigation path still reads blacklist and sequence data. The nine navigation calls in the sample logged 1.67 MB in total. The handoff's quadratic example depends on invoking the full-history path on each new classification. |
+| Sequence documents and aggregate writes amplify usage | Confirmed in source. Sequence arrays and progress share documents. The app registers 27 aggregate components, and classification inserts and edits use seven classification aggregates. The sample does not quantify the monthly cost of any component or assignment write path. |
+| Browse, export, assignment and subscription overhead | Confirmed indexed browsing with additional filtering, separate export and assignment paths, and root subscriptions for settings and profile. Usage varies with traffic and arguments. These paths did not account for the observed idle I/O hotspot. |
+| Images are served independently from Convex | Confirmed the R2 provider builds image URLs separately. This audit did not require a change to image delivery. |
+
+### First change and rollout
+
+The global overview calculated totals and progress buckets in one query transaction, but each calculation independently scanned the blacklist and looked up its galaxies. Both calculations now share one in-flight lookup in the scheduled overview and live target-progress query. The two paths apply the existing subtraction and bucketing rules to the same rows. The change needs no new index or data migration. The existing Convex backend revision can be redeployed to roll back the code.
+
+On an isolated Convex backend (`precompiled-2026-11-30-e48d3c8`), a synthetic fixture exercised 1,376 blacklist entries with matching galaxies and 100 additional galaxies. The payloads matched exactly. Database read bytes fell from 2,319,097 to 1,269,788 (45.2%) and document reads fell from 5,705 to 2,953. Redeploying the original code against the same fixture restored the baseline bytes, document count and payload. The comparison used one uncached execution per version. It measures the global query on a production-sized blacklist, with a much smaller catalogue and aggregate tree. Full production latency and total savings still need measurement.
+
+The full suite passed before the change (73 tests) and after it (74 tests) with `NODE_OPTIONS=--no-webstorage` on Node 26. The baseline also passed on Node 22. Plain Node 26 had missing localStorage in jsdom, which broke the baseline test setup. Convex type checking passed, and Vite built with a chunk-size warning. The explicit frontend TypeScript check reported existing diagnostics.
+
+### Production release on 2026-12-02
+
+The backend release went live at 10:49:30 UTC. It used the backend at `b143446` with the two overview source changes. The deployment bundle kept the production version of the transitive dependency `oauth4webapi` (3.8.8) in the isolated release directory. Matching generated chunk names by their sources confirmed that the rollback build from `b143446` reproduced the previous production function code. The candidate bundle changed only the two overview modules and their generated dependency chunk. Convex validated the release with no index changes, and all 122 deployed function and dependency module hashes matched the verified release bundle.
+
+A direct read-only production check returned identical totals and buckets before and after deployment. Database I/O fell from 2,488,658 to 1,502,754 bytes (39.6%) and document reads fell from 5,898 to 3,146. Each measurement was one uncached execution of the global overview query. A rollback can redeploy the verified baseline backend with the same dependencies and leaves persisted classifications and snapshots in place.
+
+### Per-paper Overview reuse
+
+The hourly job can now reuse an individual paper scope once it has published a snapshot for the current inputs. An indexed state table tracks per-paper revisions from new classifications and a catalogue revision from ingestion, catalogue deletion and counter repair. Blacklist changes use the existing blacklist version. A classification edit that only changes labels or comments keeps the per-paper revision stable. Legacy records without a paper remain outside the empty-string paper scope, as in the original indexed scan.
+
+The job checks the inputs again in the transaction that publishes a scanned result. If the inputs changed during the scan, it keeps the previous result and the next scheduled refresh checks that scope again. Manual saves clear the marker, so the scheduled job verifies their result independently. Reused paper scopes retain their last calculation timestamp. The rolling statistics and shared and global snapshots continue on their existing schedule.
+
+The code is opt-in. Leaving `OVERVIEW_PAPER_SNAPSHOT_GENERATION` unset runs the original per-paper scan. Set a new unique value after deploying to enable reuse and let the next normal refresh initialize the markers. To roll back, remove the variable. Existing result documents use the same schema and no backfill is required.
+
+Direct Convex imports, dashboard edits to galaxy or blacklist data, and database restores bypass application mutation hooks. Remove the variable before any of those operations and use a fresh generation if you enable reuse afterward. Rotate the generation after runs with the previous backend revision for the same reason. Normal application ingestion and maintenance already advance revisions in the writes that change the inputs. See [Convex deployment environment variables](https://docs.convex.dev/production/environment-variables).
+
+On isolated Convex, the fixture contained 61,195 galaxies, 1,376 blacklist entries and three configured paper scopes. The local backend was restarted for the comparisons below to clear its query cache. The initialized and quiet per-paper totals and buckets matched the baseline. Increasing one galaxy's count refreshed just its paper. Removing the variable restored the full scan and produced the same revised numbers.
+
+| Refresh run | Per-paper page calls | Per-paper scan bytes | Total Overview read bytes |
+| --- | ---: | ---: | ---: |
+| Reuse disabled | 63 | 26,841,499 | 29,591,937 |
+| Reuse enabled, unchanged inputs | 0 | 0 | 2,419,206 |
+| Reuse enabled, one paper changed | 21 | 8,987,839 | 11,738,766 |
+
+These are single executions on a synthetic catalogue with smaller classification aggregates than production. The full suite passed (78 tests), Convex type checking passed, and Vite built. The reuse change was tested locally and has yet to be deployed or enabled on hosted Convex.
+
+### Remaining opportunities
+
+Measure the per-paper refresh under hosted load before enabling reuse in production. The next measured idle workload is assignment coverage. Its refresh scans the entire catalogue, classifications, skips, sequences and blacklist. Its cache has separate data inputs and publication rules.
+
+The proposed 90% target, synthetic fixture matrix, revision gating, migration options and acceptance tests in the original handoff are proposals. Their savings and correctness need candidate measurements. Team-level allowances, storage footprint and actual billing remain unverified. A short log sample can rank the visible functions, while a representative billing period is needed to estimate hosting savings. See [Convex fees and included usage](https://www.convex.dev/pricing), [read limits](https://docs.convex.dev/production/state/limits) and [usage metrics](https://docs.convex.dev/platform-apis/track-usage).
 
 ## 1. Owner objective and boundaries
 

@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { invalidatePaperOverview } from "./statistics/labelingOverview/paperRefresh";
 import { getOptionalUserId, requireConfirmedUser, requirePermission } from "./lib/auth";
 import { Doc } from "./_generated/dataModel";
 import { normalizeUserExperience, userExperienceValidator } from "./lib/permissions";
@@ -479,6 +480,9 @@ export const submitClassification = mutation({
           numVisibleNucleus: updatedNumVisibleNucleus,
           numFailedFitting: updatedNumFailedFitting,
         });
+        if (galaxy.misc?.paper !== undefined) {
+          await invalidatePaperOverview(ctx, galaxy.misc.paper);
+        }
 
         const refreshedGalaxy = await ctx.db.get(galaxy._id);
         if (refreshedGalaxy) {

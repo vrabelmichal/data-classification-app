@@ -1,6 +1,7 @@
 import { mutation } from "../_generated/server";
 import { v } from "convex/values";
 import { requireAdmin } from "../lib/auth";
+import { invalidatePaperOverview } from "../statistics/labelingOverview/paperRefresh";
 import { Doc } from "../_generated/dataModel";
 import {
   galaxiesById,
@@ -107,6 +108,7 @@ export const deleteAllGalaxies = mutation({
     
     // Clear the aggregate
     await galaxyIdsAggregate.clear(ctx);
+    await invalidatePaperOverview(ctx, null);
     
     return { message: "All galaxy data has been deleted successfully" };
   },
@@ -176,6 +178,7 @@ export const backfillGalaxyClassificationStats = mutation({
 
     let processed = 0;
     let updated = 0;
+    let classificationTotalsChanged = false;
 
     for (const galaxy of page) {
       const classifications = await ctx.db
@@ -192,6 +195,7 @@ export const backfillGalaxyClassificationStats = mutation({
 
       if ((galaxy.totalClassifications ?? BigInt(0)) !== totalClassifications) {
         updates.totalClassifications = totalClassifications;
+        classificationTotalsChanged = true;
       }
       if ((galaxy.numAwesomeFlag ?? BigInt(0)) !== awesomeCount) {
         updates.numAwesomeFlag = awesomeCount;
@@ -226,6 +230,7 @@ export const backfillGalaxyClassificationStats = mutation({
       processed += 1;
     }
 
+    if (classificationTotalsChanged) await invalidatePaperOverview(ctx, null);
     return {
       processed,
       updated,
@@ -325,6 +330,7 @@ export const fastBackfillGalaxyClassificationStats = mutation({
     let processed = page.length;
     let galaxiesUpdated = 0;
     let uniqueGalaxies = countsByGalaxy.size;
+    let classificationTotalsChanged = false;
 
     // For each unique galaxy in this batch, we need to get the FULL count
     // (not just what's in this batch) and update it
@@ -352,6 +358,7 @@ export const fastBackfillGalaxyClassificationStats = mutation({
 
       if ((galaxy.totalClassifications ?? BigInt(0)) !== totalClassifications) {
         updates.totalClassifications = totalClassifications;
+        classificationTotalsChanged = true;
       }
       if ((galaxy.numAwesomeFlag ?? BigInt(0)) !== awesomeCount) {
         updates.numAwesomeFlag = awesomeCount;
@@ -384,6 +391,7 @@ export const fastBackfillGalaxyClassificationStats = mutation({
       }
     }
 
+    if (classificationTotalsChanged) await invalidatePaperOverview(ctx, null);
     return {
       processed,
       uniqueGalaxies,
@@ -543,6 +551,7 @@ export const zeroOutGalaxyStatistics = mutation({
       updated += 1;
       totalProcessed += 1;
     }
+    if (updated > 0) await invalidatePaperOverview(ctx, null);
 
     // Log progress occasionally (every 10 batches, but not first or last)
     if (!isDone && cursor && totalProcessed > 0 && (totalProcessed / limit) % 10 === 0) {

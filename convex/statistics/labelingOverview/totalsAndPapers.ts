@@ -90,8 +90,8 @@ export function summarizeClassificationRows(
 }
 
 async function loadBlacklistedGalaxyRows(
-  ctx: any
-): Promise<Array<GalaxyClassificationRow>> {
+  ctx: QueryCtx
+): Promise<GalaxyClassificationRow[]> {
   const blacklistedExternalIds = await getUniqueBlacklistedGalaxyExternalIds(ctx);
   if (blacklistedExternalIds.length === 0) {
     return [];
@@ -101,7 +101,7 @@ async function loadBlacklistedGalaxyRows(
     blacklistedExternalIds.map(async (externalId) =>
       ctx.db
         .query("galaxies")
-        .withIndex("by_external_id", (q: any) => q.eq("id", externalId))
+        .withIndex("by_external_id", (q) => q.eq("id", externalId))
         .unique()
     )
   );
@@ -115,7 +115,8 @@ async function loadBlacklistedGalaxyRows(
 }
 
 export async function loadGlobalTotals(
-  ctx: Parameters<typeof galaxiesById.count>[0]
+  ctx: QueryCtx,
+  blacklistedGalaxyRows = loadBlacklistedGalaxyRows(ctx)
 ) {
   const [rawTotalGalaxies, rawClassifiedGalaxies, rawTotalClassifications, blacklistedGalaxies] = await Promise.all([
     galaxiesById.count(ctx),
@@ -126,7 +127,7 @@ export async function loadGlobalTotals(
       },
     }),
     classificationsByCreated.count(ctx),
-    loadBlacklistedGalaxyRows(ctx),
+    blacklistedGalaxyRows,
   ]);
 
   const blacklistedGalaxyCount = blacklistedGalaxies.length;
@@ -160,8 +161,9 @@ export async function loadGlobalTotals(
   };
 }
 
-export async function loadGlobalClassificationBuckets(
-  ctx: Parameters<typeof galaxiesByTotalClassifications.count>[0]
+async function loadGlobalClassificationBuckets(
+  ctx: QueryCtx,
+  blacklistedGalaxyRows: Promise<GalaxyClassificationRow[]>
 ) {
   const [exactCounts, atOrAboveTarget, blacklistedGalaxies] = await Promise.all([
     Promise.all(
@@ -177,7 +179,7 @@ export async function loadGlobalClassificationBuckets(
         upper: { key: Number.MAX_SAFE_INTEGER - 1, inclusive: true },
       },
     }),
-    loadBlacklistedGalaxyRows(ctx),
+    blacklistedGalaxyRows,
   ]);
 
   const buckets = Array.from({ length: OVERVIEW_BUCKET_COUNT }, () => 0);
@@ -194,6 +196,14 @@ export async function loadGlobalClassificationBuckets(
   }
 
   return buckets;
+}
+
+export async function loadGlobalTotalsAndClassificationBuckets(ctx: QueryCtx) {
+  const blacklistedGalaxyRows = loadBlacklistedGalaxyRows(ctx);
+  return await Promise.all([
+    loadGlobalTotals(ctx, blacklistedGalaxyRows),
+    loadGlobalClassificationBuckets(ctx, blacklistedGalaxyRows),
+  ]);
 }
 
 export async function queryPaperClassificationStatsPage(
@@ -383,10 +393,8 @@ export const getTargetProgress = query({
 
     const targetClassifications = clampTargetClassifications(args.targetClassifications);
 
-    const [totals, classificationBuckets] = await Promise.all([
-      loadGlobalTotals(ctx),
-      loadGlobalClassificationBuckets(ctx),
-    ]);
+    const [totals, classificationBuckets] =
+      await loadGlobalTotalsAndClassificationBuckets(ctx);
 
     const totalGalaxies = totals.galaxies;
     const classifiedGalaxies = totals.classifiedGalaxies;

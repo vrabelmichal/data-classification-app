@@ -5,6 +5,19 @@ export const OVERVIEW_BUCKET_COUNT = MAX_TARGET_CLASSIFICATIONS + 1;
 export const OVERVIEW_SHARED_SNAPSHOT_KEY = "overview";
 export const OVERVIEW_GLOBAL_SCOPE_KEY = "__all__";
 
+export const overviewPaperInputRevisionValidator = v.object({
+  generation: v.string(),
+  catalogueRevision: v.int64(),
+  paperRevision: v.int64(),
+  blacklistVersion: v.number(),
+});
+
+export const overviewPublishedPaperSnapshotValidator = v.object({
+  inputs: overviewPaperInputRevisionValidator,
+  snapshotId: v.id("overviewScopeSnapshots"),
+  updatedAt: v.number(),
+});
+
 export const paperCountValidator = v.object({
   total: v.number(),
   blacklisted: v.number(),

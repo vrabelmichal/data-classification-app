@@ -21,8 +21,7 @@ import {
 } from "./shared";
 import {
   buildClassificationBucketsFromHistogram,
-  loadGlobalClassificationBuckets,
-  loadGlobalTotals,
+  loadGlobalTotalsAndClassificationBuckets,
 } from "./totalsAndPapers";
 import { loadRecencyStats } from "./recency";
 import { loadClassificationStats } from "./classificationStats";
@@ -33,10 +32,19 @@ import {
   OVERVIEW_BUCKET_COUNT,
   OVERVIEW_GLOBAL_SCOPE_KEY,
   OVERVIEW_SHARED_SNAPSHOT_KEY,
+  overviewPaperInputRevisionValidator,
   recencyStatsValidator,
   topClassifierValidator,
   totalsValidator,
 } from "./cacheValidators";
+import {
+  clearPaperOverviewMarker,
+  getPaperRefreshGeneration,
+  readPaperOverviewInputs,
+  samePaperOverviewInputs,
+  savePaperOverviewMarker,
+  type PaperInputRevision,
+} from "./paperRefresh";
 import {
   DEFAULT_OVERVIEW_AUTO_REFRESH_ENABLED,
   DEFAULT_OVERVIEW_AUTO_REFRESH_INTERVAL_MINUTES,
@@ -203,17 +211,17 @@ async function upsertScopeSnapshot(
       classificationBuckets: normalizedBuckets,
       updatedAt: now,
     });
-  } else {
-    await ctx.db.insert("overviewScopeSnapshots", {
-      scopeKey,
-      paper: args.paper,
-      totals: args.totals,
-      classificationBuckets: normalizedBuckets,
-      updatedAt: now,
-    });
+    return { snapshotId: existing._id, updatedAt: now };
   }
 
-  return { updatedAt: now };
+  const snapshotId = await ctx.db.insert("overviewScopeSnapshots", {
+    scopeKey,
+    paper: args.paper,
+    totals: args.totals,
+    classificationBuckets: normalizedBuckets,
+    updatedAt: now,
+  });
+  return { snapshotId, updatedAt: now };
 }
 
 async function ensureCanAccessCachedOverview(ctx: QueryCtx) {
@@ -232,7 +240,7 @@ async function buildPaperScopeSnapshot(
   ctx: ActionCtx,
   paper: string,
   blacklistedIds: string[]
-): Promise<ScopeSnapshotWriteArgs> {
+): Promise<ScopeSnapshotWriteArgs & { paper: string }> {
   let cursor: string | undefined;
   let classifiedGalaxies = 0;
   let totalClassifications = 0;
@@ -321,10 +329,8 @@ export const computeGlobalScopeSnapshot = internalQuery({
     classificationBuckets: v.array(v.number()),
   }),
   handler: async (ctx) => {
-    const [totals, classificationBuckets] = await Promise.all([
-      loadGlobalTotals(ctx),
-      loadGlobalClassificationBuckets(ctx),
-    ]);
+    const [totals, classificationBuckets] =
+      await loadGlobalTotalsAndClassificationBuckets(ctx);
 
     return {
       paper: null,
@@ -355,7 +361,48 @@ export const saveScopeSnapshotInternal = internalMutation({
   },
   returns: v.object({ updatedAt: v.number() }),
   handler: async (ctx, args) => {
-    return await upsertScopeSnapshot(ctx, args);
+    const { updatedAt } = await upsertScopeSnapshot(ctx, args);
+    await clearPaperOverviewMarker(ctx, args.paper);
+    return { updatedAt };
+  },
+});
+
+export const getPaperInputsIfRefreshNeeded = internalQuery({
+  args: { paper: v.string() },
+  returns: v.union(overviewPaperInputRevisionValidator, v.null()),
+  handler: async (ctx, { paper }): Promise<PaperInputRevision | null> => {
+    const state = await readPaperOverviewInputs(ctx, paper);
+    if (!state) return null;
+
+    const marker = state.paperState?.lastPublished;
+    if (marker && samePaperOverviewInputs(state.inputs, marker.inputs)) {
+      const snapshot = await ctx.db.get("overviewScopeSnapshots", marker.snapshotId);
+      if (snapshot?.paper === paper && snapshot.updatedAt === marker.updatedAt) {
+        return null;
+      }
+    }
+
+    return state.inputs;
+  },
+});
+
+export const publishScheduledPaperSnapshot = internalMutation({
+  args: {
+    paper: v.string(),
+    totals: totalsValidator,
+    classificationBuckets: v.array(v.number()),
+    inputs: overviewPaperInputRevisionValidator,
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { inputs, ...snapshot }) => {
+    const current = await readPaperOverviewInputs(ctx, snapshot.paper);
+    if (!current || !samePaperOverviewInputs(inputs, current.inputs)) {
+      return false;
+    }
+
+    const published = await upsertScopeSnapshot(ctx, snapshot);
+    await savePaperOverviewMarker(ctx, snapshot.paper, current.paperState, { ...published, inputs });
+    return true;
   },
 });
 
@@ -382,7 +429,9 @@ export const saveScopeSnapshotFromLive = mutation({
   returns: v.object({ updatedAt: v.number() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    return await upsertScopeSnapshot(ctx, args);
+    const { updatedAt } = await upsertScopeSnapshot(ctx, args);
+    await clearPaperOverviewMarker(ctx, args.paper);
+    return { updatedAt };
   },
 });
 
@@ -408,22 +457,43 @@ export const refreshAllSnapshots = internalAction({
       globalScopeSnapshot
     );
 
-    const [availablePapers, blacklistedIds] = await Promise.all([
-      Promise.resolve(Array.from(
-      new Set(sharedSnapshot.catalog?.availablePapers ?? [])
-      )),
-      ctx.runQuery(
-        internal.statistics.labelingOverview.cache.getBlacklistedIdsForRefresh,
-        {}
-      ),
-    ]);
+    const reusePaperSnapshots = getPaperRefreshGeneration() !== null;
+    let blacklist: { version: number | null; ids: string[] } | undefined;
+    for (const paper of new Set(sharedSnapshot.catalog?.availablePapers ?? [])) {
+      const inputs: PaperInputRevision | null = reusePaperSnapshots
+        ? await ctx.runQuery(
+          internal.statistics.labelingOverview.cache.getPaperInputsIfRefreshNeeded,
+          { paper },
+        )
+        : null;
+      if (reusePaperSnapshots && !inputs) continue;
 
-    for (const paper of availablePapers) {
-      const paperScopeSnapshot = await buildPaperScopeSnapshot(ctx, paper, blacklistedIds);
-      await ctx.runMutation(
-        internal.statistics.labelingOverview.cache.saveScopeSnapshotInternal,
-        paperScopeSnapshot
-      );
+      const blacklistVersion = inputs?.blacklistVersion ?? null;
+      if (!blacklist || blacklist.version !== blacklistVersion) {
+        blacklist = {
+          version: blacklistVersion,
+          ids: await ctx.runQuery(
+            internal.statistics.labelingOverview.cache.getBlacklistedIdsForRefresh,
+            {},
+          ),
+        };
+      }
+
+      const paperSnapshot = await buildPaperScopeSnapshot(ctx, paper, blacklist.ids);
+      if (inputs) {
+        const published: boolean = await ctx.runMutation(
+          internal.statistics.labelingOverview.cache.publishScheduledPaperSnapshot,
+          { ...paperSnapshot, inputs },
+        );
+        if (!published) {
+          console.warn("Overview paper inputs changed during refresh. Retrying at the next scheduled refresh.");
+        }
+      } else {
+        await ctx.runMutation(
+          internal.statistics.labelingOverview.cache.saveScopeSnapshotInternal,
+          paperSnapshot,
+        );
+      }
     }
 
     return null;

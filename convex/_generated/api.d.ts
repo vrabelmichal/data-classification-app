@@ -71,6 +71,7 @@ import type * as statistics_labelingEffortStats from "../statistics/labelingEffo
 import type * as statistics_labelingOverview_cache from "../statistics/labelingOverview/cache.js";
 import type * as statistics_labelingOverview_cacheValidators from "../statistics/labelingOverview/cacheValidators.js";
 import type * as statistics_labelingOverview_classificationStats from "../statistics/labelingOverview/classificationStats.js";
+import type * as statistics_labelingOverview_paperRefresh from "../statistics/labelingOverview/paperRefresh.js";
 import type * as statistics_labelingOverview_recency from "../statistics/labelingOverview/recency.js";
 import type * as statistics_labelingOverview_shared from "../statistics/labelingOverview/shared.js";
 import type * as statistics_labelingOverview_topClassifiers from "../statistics/labelingOverview/topClassifiers.js";
@@ -152,6 +153,7 @@ declare const fullApi: ApiFromModules<{
   "statistics/labelingOverview/cache": typeof statistics_labelingOverview_cache;
   "statistics/labelingOverview/cacheValidators": typeof statistics_labelingOverview_cacheValidators;
   "statistics/labelingOverview/classificationStats": typeof statistics_labelingOverview_classificationStats;
+  "statistics/labelingOverview/paperRefresh": typeof statistics_labelingOverview_paperRefresh;
   "statistics/labelingOverview/recency": typeof statistics_labelingOverview_recency;
   "statistics/labelingOverview/shared": typeof statistics_labelingOverview_shared;
   "statistics/labelingOverview/topClassifiers": typeof statistics_labelingOverview_topClassifiers;

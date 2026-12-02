@@ -18,6 +18,7 @@ import { galaxySchemaDefinition, photometryBandSchema, photometryBandSchemaR, ph
 // }
 import { insertGalaxy, updateGalaxy } from "./core";
 import { galaxyIdsAggregate } from "./aggregates";
+import { invalidatePaperOverview } from "../statistics/labelingOverview/paperRefresh";
 
 /**
  * Constant-time comparison to avoid timing leaks.
@@ -149,6 +150,7 @@ async function insertGalaxiesBatchHelper(
     resolvedNumericId++;
   }
 
+  if (results.inserted > 0) await invalidatePaperOverview(ctx, null);
   return results;
 }
 
@@ -215,6 +217,7 @@ async function updateGalaxiesBatchHelper(
     }
   }
 
+  if (results.updated > 0) await invalidatePaperOverview(ctx, null);
   return results;
 }
 
@@ -302,6 +305,7 @@ async function upsertGalaxiesBatchHelper(
     }
   }
 
+  if (results.inserted > 0 || results.updated > 0) await invalidatePaperOverview(ctx, null);
   return results;
 }
 

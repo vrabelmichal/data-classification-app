@@ -4,6 +4,7 @@ import { authTables } from "@convex-dev/auth/server";
 import {
   classificationStatsValidator,
   overviewCatalogValidator,
+  overviewPublishedPaperSnapshotValidator,
   topClassifierValidator,
   totalsValidator,
   recencyStatsValidator,
@@ -527,6 +528,12 @@ const applicationTables = {
     classificationBuckets: v.array(v.number()),
     updatedAt: v.number(),
   }).index("by_scope_key", ["scopeKey"]),
+
+  overviewPaperRefreshStates: defineTable({
+    paper: v.union(v.string(), v.null()),
+    revision: v.int64(),
+    lastPublished: v.optional(overviewPublishedPaperSnapshotValidator),
+  }).index("by_paper", ["paper"]),
 
   paperAssignmentCoverageSharedSnapshots: defineTable({
     key: v.string(),
